@@ -2,13 +2,13 @@
  * @Author: yujiang yujiang@gmail.com
  * @Date: 2025-10-23 13:36:43
  * @LastEditors: yujiang yujiang@gmail.com
- * @LastEditTime: 2025-11-18 13:01:35
+ * @LastEditTime: 2025-11-18 13:42:41
  * @FilePath: \jinjieDemo\src\main\index.ts
  * @Description: 整合自动更新逻辑后的主进程文件
  */
 
 // 引入Electron核心模块（使用import语法）
-import { app, BrowserWindow, dialog } from 'electron'
+const { app, BrowserWindow, dialog } = require('electron')
 // 引入自动更新相关依赖
 import { autoUpdater } from 'electron-updater'
 import isDev from 'electron-is-dev'
@@ -25,14 +25,12 @@ import { AppConstants } from './constants'
 registerIpcHandlers()
 
 /**
- * 检查更新的核心函数
+ * 设置自动更新事件监听器（只需调用一次）
  */
-function checkForUpdates() {
-  // 触发更新检查
-  autoUpdater.checkForUpdates()
-
+function setupAutoUpdaterListeners() {
   // 发现可用更新
   autoUpdater.on('update-available', (info) => {
+    log.info('发现可用更新:', info.version)
     dialog
       .showMessageBox({
         type: 'info',
@@ -42,13 +40,18 @@ function checkForUpdates() {
       })
       .then(({ response }) => {
         if (response === 0) {
-          // 用户选择下载，这里可以添加进度条逻辑（如向渲染进程发送进度事件）
+          log.info('用户选择立即下载更新')
+          // 开始下载更新
+          autoUpdater.downloadUpdate()
+        } else {
+          log.info('用户选择稍后下载更新')
         }
       })
   })
 
   // 无可用更新
-  autoUpdater.on('update-not-available', () => {
+  autoUpdater.on('update-not-available', (info) => {
+    log.info('当前已是最新版本:', info.version)
     // 可选：提示用户当前是最新版本
     // dialog.showMessageBox({ title: '提示', message: '当前已是最新版本' });
   })
@@ -56,13 +59,15 @@ function checkForUpdates() {
   // 下载进度
   autoUpdater.on('download-progress', (progressObj) => {
     const percent = Math.round(progressObj.percent)
+    log.info(`下载进度：${percent}%`)
     console.log(`下载进度：${percent}%`)
     // 如需在界面显示进度，可通过IPC发送给渲染进程
     // 例如：mainWindow.webContents.send('update-progress', percent);
   })
 
   // 更新下载完成
-  autoUpdater.on('update-downloaded', () => {
+  autoUpdater.on('update-downloaded', (info) => {
+    log.info('更新下载完成:', info.version)
     dialog
       .showMessageBox({
         type: 'info',
@@ -72,19 +77,37 @@ function checkForUpdates() {
       })
       .then(({ response }) => {
         if (response === 0) {
+          log.info('用户选择立即重启')
           autoUpdater.quitAndInstall() // 重启并安装更新
+        } else {
+          log.info('用户选择稍后重启')
         }
       })
   })
 
   // 更新错误
   autoUpdater.on('error', (err) => {
+    log.error('更新错误:', err)
     dialog.showMessageBox({
       type: 'error',
       title: '更新失败',
       message: `检查更新时出错：${err.message}`
     })
-    log.error('更新错误:', err) // 记录错误日志
+  })
+
+  // 检查更新开始
+  autoUpdater.on('checking-for-update', () => {
+    log.info('开始检查更新...')
+  })
+}
+
+/**
+ * 检查更新的核心函数
+ */
+function checkForUpdates() {
+  log.info('触发更新检查')
+  autoUpdater.checkForUpdates().catch((err) => {
+    log.error('检查更新失败:', err)
   })
 }
 
@@ -125,7 +148,14 @@ async function initApp() {
       // 配置更新日志
       autoUpdater.logger = log
       log.transports.file.level = 'info'
-      autoUpdater.logger = log // 先配置log，再赋值给autoUpdater
+      
+      // 配置 autoUpdater
+      autoUpdater.autoDownload = false // 发现更新后不自动下载，等待用户确认
+      autoUpdater.autoInstallOnAppQuit = true // 应用退出时自动安装更新
+      
+      // 设置事件监听器（在检查更新之前）
+      setupAutoUpdaterListeners()
+      
       // 启动检查更新
       checkForUpdates()
     }
